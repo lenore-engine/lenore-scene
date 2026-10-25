@@ -27,6 +27,9 @@ pub const Tables = atmosphere.Tables;
 pub const planet_radius_offset = atmosphere.planet_radius_offset;
 pub const transmittance = atmosphere.transmittance;
 pub const skyRadiance = atmosphere.skyRadiance;
+pub const airglowRadiance = atmosphere.airglowRadiance;
+pub const airglowIrradiance = atmosphere.airglowIrradiance;
+pub const airglowIrradianceResolution = atmosphere.airglowIrradianceResolution;
 pub const skyIrradiance = atmosphere.skyIrradiance;
 pub const skyIrradianceResolution = atmosphere.skyIrradianceResolution;
 pub const sunAtGround = atmosphere.sunAtGround;
@@ -98,3 +101,6 @@ pub const Transform = transform.Transform;
 pub const rotationFromEulerZyx = transform.rotationFromEulerZyx;
 
 pub const split_sum = @import("split_sum.zig");
+
+pub const stars = @import("stars.zig");
+pub const Star = stars.Star;

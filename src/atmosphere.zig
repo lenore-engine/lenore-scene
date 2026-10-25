@@ -53,6 +53,8 @@ pub const AtmosphereError = error{
     InvalidAltitude,
     InvalidDirection,
     InvalidQuadrature,
+    InvalidAirglow,
+    ViewerInAirglow,
     NonConvergentScattering,
 };
 
@@ -60,6 +62,17 @@ pub const Atmosphere = struct {
     // SetupEarthAtmosphere in SkyAtmosphereCommon.cpp. Coefficients are /km.
     bottom_radius: f32 = 6360,
     top_radius: f32 = 6460,
+    airglow_bottom: f32 = 90,
+    airglow_top: f32 = 100,
+    // The airglow's light scattered by the air, approximated as the view
+    // relaxing toward a uniform field of this many zenith radiances where the
+    // air takes the direct light away: `(1 - T) * airglow_field * zenith`. The
+    // value is the cosine-weighted mean of the unscattered airglow over the
+    // sky, about 1.44, 1.18 and 0.95 times the zenith in red, green and blue,
+    // estimated with the Kasten and Young air mass over vertical optical
+    // depths of about 0.07, 0.16 and 0.27 for these coefficients; the green
+    // one is taken for all three.
+    airglow_field: f32 = 1.2,
     rayleigh_scattering: [3]f32 = .{ 0.005802, 0.013558, 0.033100 },
     rayleigh_scale_height: f32 = 8,
     mie_scattering: [3]f32 = .{ 0.003996, 0.003996, 0.003996 },
@@ -92,6 +105,9 @@ pub const Atmosphere = struct {
         const lengths = [_]f32{
             self.bottom_radius,
             self.top_radius,
+            self.airglow_bottom,
+            self.airglow_top,
+            self.airglow_field,
             self.rayleigh_scale_height,
             self.mie_scale_height,
             self.ozone_layer_width,
@@ -105,6 +121,7 @@ pub const Atmosphere = struct {
             self.rayleigh_scale_height <= 0 or self.mie_scale_height <= 0 or
             !std.math.isFinite(self.top_radius * self.top_radius) or
             !std.math.isFinite(self.mie_g) or @abs(self.mie_g) >= 1) return error.InvalidAtmosphere;
+        if (self.airglow_top <= self.airglow_bottom or self.airglow_top > self.top_radius - self.bottom_radius) return error.InvalidAtmosphere;
         // The tent's slopes and intercepts are signed, unlike densities.
         for ([_]f32{ self.ozone_linear_0, self.ozone_constant_0, self.ozone_linear_1, self.ozone_constant_1 }) |v| {
             if (!std.math.isFinite(v)) return error.InvalidAtmosphere;
@@ -220,6 +237,47 @@ pub fn skyRadiance(tables: *const Tables, a: Atmosphere, altitude_km: f32, view_
     return integrate(tables, a, try position(a, altitude_km), try unit(view_direction), try unit(toward_sun), true).luminance;
 }
 
+// The night sky's airglow along a view: a shell between `airglow_bottom` and
+// `airglow_top` emitting uniformly, `zenith` being the radiance it shows
+// straight up before any extinction, in the caller's units and not scaled by
+// the sun. The path through the shell over its thickness gives the
+// brightening toward the horizon (van Rhijn's), about 5.8 times the zenith's
+// for the default 90 to 100 km. It is seen through the transmittance from the
+// viewer to the top of the atmosphere, so the air between the shell and the
+// top is neglected, plus the scattered share `airglow_field` stands for. Not
+// modelled: the ground it lights below the horizon.
+pub fn airglowRadiance(tables: *const Tables, a: Atmosphere, altitude_km: f32, view_direction: [3]f32, zenith: [3]f32) AtmosphereError![3]f32 {
+    const p = try airglowPosition(a, altitude_km, zenith);
+    return airglowSource(tables, a, p, try unit(view_direction), zenith);
+}
+
+fn airglowPosition(a: Atmosphere, altitude_km: f32, zenith: [3]f32) AtmosphereError!V {
+    const p = try position(a, altitude_km);
+    if (altitude_km >= a.airglow_bottom) return error.ViewerInAirglow;
+    for (zenith) |c| if (!std.math.isFinite(c) or c < 0) return error.InvalidAirglow;
+    return p;
+}
+
+fn airglowSource(tables: *const Tables, a: Atmosphere, p: V, d: V, zenith: [3]f32) V {
+    if (sphere(p, d, a.bottom_radius) >= 0) return splat(0);
+    const path = sphere(p, d, a.bottom_radius + a.airglow_top) - sphere(p, d, a.bottom_radius + a.airglow_bottom);
+    const passed = sampleTransmittance(tables, a, p[1], d[1]);
+    return @as(V, zenith) * (splat(path / (a.airglow_top - a.airglow_bottom)) * passed + (splat(1) - passed) * splat(a.airglow_field));
+}
+
+// `airglowRadiance` integrated over a surface's hemisphere, by the same
+// quadrature as `skyIrradiance`.
+pub fn airglowIrradiance(tables: *const Tables, a: Atmosphere, altitude_km: f32, normal: [3]f32, zenith: [3]f32) AtmosphereError![3]f32 {
+    return airglowIrradianceResolution(tables, a, altitude_km, normal, zenith, 16, 64);
+}
+
+pub fn airglowIrradianceResolution(tables: *const Tables, a: Atmosphere, altitude_km: f32, normal: [3]f32, zenith: [3]f32, radial: usize, azimuthal: usize) AtmosphereError![3]f32 {
+    _ = try airglowPosition(a, altitude_km, zenith);
+    // The shell has no azimuth of its own, so any start for the azimuths will
+    // do where the normal is vertical.
+    return irradiance(tables, a, altitude_km, normal, zenith, .{ 1, 0, 0 }, radial, azimuthal, airglowSource);
+}
+
 pub fn skyIrradiance(tables: *const Tables, a: Atmosphere, altitude_km: f32, normal: [3]f32, toward_sun: [3]f32) AtmosphereError![3]f32 {
     return skyIrradianceResolution(tables, a, altitude_km, normal, toward_sun, 16, 64);
 }
@@ -240,12 +298,23 @@ pub fn skyIrradianceResolution(
     radial: usize,
     azimuthal: usize,
 ) AtmosphereError![3]f32 {
+    const sun = try unit(toward_sun);
+    return irradiance(tables, a, altitude_km, normal, sun, sun, radial, azimuthal, skySource);
+}
+
+fn skySource(tables: *const Tables, a: Atmosphere, p: V, d: V, sun: [3]f32) V {
+    return integrate(tables, a, p, d, sun, true).luminance;
+}
+
+// The quadrature both irradiances share. `source` is handed to `radianceAt`
+// unchanged; `start` is the horizontal direction the azimuths start from
+// where the normal is vertical (the sun's, for the sky).
+fn irradiance(tables: *const Tables, a: Atmosphere, altitude_km: f32, normal: [3]f32, source: [3]f32, start: [3]f32, radial: usize, azimuthal: usize, comptime radianceAt: fn (*const Tables, Atmosphere, V, V, [3]f32) V) AtmosphereError![3]f32 {
     if (radial == 0 or azimuthal == 0 or radial > 4096 or azimuthal > 4096) return error.InvalidQuadrature;
     const p = try position(a, altitude_km);
     const n = try unit(normal);
-    const sun = try unit(toward_sun);
     const horizontal = @min(1, @sqrt(n[0] * n[0] + n[2] * n[2]));
-    const centre = if (horizontal > 0) std.math.atan2(n[2], n[0]) else std.math.atan2(sun[2], sun[0]);
+    const centre = if (horizontal > 0) std.math.atan2(n[2], n[0]) else std.math.atan2(start[2], start[0]);
     const horizon = -@sqrt(@max(0, (p[1] - a.bottom_radius) * (p[1] + a.bottom_radius))) / p[1];
     var boundaries = [_]f32{ -1, -horizontal, horizon, 0, horizontal, 1 };
     std.mem.sort(f32, &boundaries, {}, std.sort.asc(f32));
@@ -266,7 +335,7 @@ pub fn skyIrradianceResolution(
                 const phi = centre + half_angle * (2 * (float(j) + 0.5) / float(azimuthal) - 1);
                 const d: V = .{ r * @cos(phi), mu, r * @sin(phi) };
                 const cosine = @max(0, dot(n, d));
-                const radiance: @Vector(3, f64) = @floatCast(integrate(tables, a, p, d, sun, true).luminance);
+                const radiance: @Vector(3, f64) = @floatCast(radianceAt(tables, a, p, d, source));
                 const weight = node[1] * width * cosine * 2 * half_angle / @as(f64, @floatFromInt(azimuthal));
                 sum += radiance * @as(@Vector(3, f64), @splat(weight));
             }

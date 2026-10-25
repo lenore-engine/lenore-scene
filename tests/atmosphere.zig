@@ -114,7 +114,7 @@ test "Earth atmosphere transport and quadrature convergence" {
 
 test "atmosphere rejects invalid caller parameters" {
     try (Atmosphere{}).validate();
-    inline for (.{ "bottom_radius", "top_radius", "rayleigh_scale_height", "mie_scale_height", "ozone_layer_width", "aerosol", "ozone", "sky_samples_min", "sky_samples_max" }) |field| {
+    inline for (.{ "bottom_radius", "top_radius", "airglow_bottom", "airglow_top", "airglow_field", "rayleigh_scale_height", "mie_scale_height", "ozone_layer_width", "aerosol", "ozone", "sky_samples_min", "sky_samples_max" }) |field| {
         for ([_]f32{ -1, std.math.inf(f32), std.math.nan(f32) }) |value| {
             var a: Atmosphere = .{};
             @field(a, field) = value;
@@ -152,4 +152,44 @@ test "atmosphere rejects invalid caller parameters" {
     try testing.expectError(error.InvalidAtmosphere, a.validate());
     var tables: Tables = undefined;
     try testing.expectError(error.InvalidAtmosphere, tables.build(a));
+}
+
+test "airglow shell geometry extinction and irradiance convergence" {
+    const a: Atmosphere = .{};
+    var tables: Tables = undefined;
+    try tables.build(a);
+    const zenith: [3]f32 = .{ 0.0012, 0.0020, 0.0014 };
+    try testing.expectEqual([3]f32{ 0, 0, 0 }, try scene.airglowRadiance(&tables, a, ground, down, zenith));
+    const vertical = try scene.airglowRadiance(&tables, a, ground, up, zenith);
+    const trans_up = try scene.transmittance(&tables, a, ground, up);
+    const horizontal = try scene.airglowRadiance(&tables, a, ground, .{ 1, 0, 0 }, zenith);
+    const trans_horizontal = try scene.transmittance(&tables, a, ground, .{ 1, 0, 0 });
+    const r: f64 = a.bottom_radius;
+    const h: f64 = ground;
+    const b: f64 = a.airglow_bottom;
+    const t: f64 = a.airglow_top;
+    const factor: f32 = @floatCast((@sqrt((r + t) * (r + t) - (r + h) * (r + h)) - @sqrt((r + b) * (r + b) - (r + h) * (r + h))) / (t - b));
+    const coarse = try scene.airglowIrradiance(&tables, a, ground, up, zenith);
+    const fine = try scene.airglowIrradianceResolution(&tables, a, ground, up, zenith, 32, 128);
+    for (0..3) |c| {
+        try testing.expectApproxEqRel(zenith[c] * (trans_up[c] + (1 - trans_up[c]) * a.airglow_field), vertical[c], 1e-4);
+        const direct = horizontal[c] / zenith[c] - (1 - trans_horizontal[c]) * a.airglow_field;
+        try testing.expectApproxEqRel(factor, direct / trans_horizontal[c], 1e-3);
+        try testing.expectApproxEqRel(fine[c], coarse[c], 0.001);
+    }
+    for ([_]f32{ a.airglow_bottom, 95, a.airglow_top }) |altitude| {
+        try testing.expectError(error.ViewerInAirglow, scene.airglowRadiance(&tables, a, altitude, up, zenith));
+        try testing.expectError(error.ViewerInAirglow, scene.airglowIrradiance(&tables, a, altitude, up, zenith));
+    }
+    for ([_]f32{ -1, std.math.nan(f32), std.math.inf(f32) }) |value| {
+        try testing.expectError(error.InvalidAirglow, scene.airglowRadiance(&tables, a, ground, up, .{ value, 0, 0 }));
+        try testing.expectError(error.InvalidAirglow, scene.airglowIrradiance(&tables, a, ground, up, .{ value, 0, 0 }));
+    }
+    var invalid = a;
+    invalid.airglow_top = invalid.airglow_bottom;
+    try testing.expectError(error.InvalidAtmosphere, invalid.validate());
+    invalid.airglow_top = invalid.airglow_bottom - 1;
+    try testing.expectError(error.InvalidAtmosphere, invalid.validate());
+    invalid.airglow_top = a.top_radius - a.bottom_radius + 1;
+    try testing.expectError(error.InvalidAtmosphere, invalid.validate());
 }

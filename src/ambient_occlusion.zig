@@ -18,20 +18,12 @@ pub const AmbientOcclusionSettings = struct {
     // Off by default: the pass is a cost a scene opts into.
     enabled: bool = false,
 
-    // How far from a point another surface can still occlude it, in world
-    // units. It is also the scale of the effect: a radius near the size of the
-    // creases that should darken. Half a metre suits rooms and furniture.
+    // The reach of the horizon search, in world units; 0.2 m is contact scale.
     radius: f32 = 0.5,
 
-    // How dark full occlusion gets, as a multiplier on the estimate before it
-    // is clamped. One is the estimator's own scale.
+    // The exponent on visibility: one leaves the integral as is, larger values
+    // darken partial occlusion. Zero switches the effect off.
     intensity: f32 = 1,
-
-    // Subtracted from each sample's facing term, in world units at unit
-    // distance, so a flat surface does not occlude itself through the
-    // quantization of its own depth. Scaled by the point's distance in the
-    // shader, since depth error grows with it.
-    bias: f32 = 0.01,
 
     // The strength the shader reads, with the switch folded in for the same
     // reason `SunShadowSettings.clampedStrength` folds it: one accessor
@@ -43,20 +35,19 @@ pub const AmbientOcclusionSettings = struct {
     }
 
     // Authored data, so a radius that is not a positive finite distance
-    // switches the effect off rather than reaching a shader that divides by
-    // its sixth power.
+    // switches the effect off rather than reaching the horizon search's
+    // falloff division.
     pub fn usableRadius(self: AmbientOcclusionSettings) ?f32 {
         if (!(self.radius > min_radius and self.radius < std.math.inf(f32))) return null;
         return self.radius;
     }
 };
 
-// Past this the estimate saturates to black over most of a scene; an
-// intensity this large is a mistake rather than a look.
+// Larger exponents drive partial visibility close to black; keep authored
+// intensity within a useful range.
 const max_intensity: f32 = 16;
 
-// A millimetre. The estimator divides by the radius to the sixth power, and
-// below this that leaves f32's range.
+// A millimetre: the lower bound for an authored contact search radius.
 const min_radius: f32 = 1e-3;
 
 pub const ReconstructionError = error{

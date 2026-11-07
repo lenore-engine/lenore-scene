@@ -3,6 +3,7 @@ const atmosphere = @import("atmosphere.zig");
 const bounds = @import("bounds.zig");
 const camera = @import("camera.zig");
 pub const clouds = @import("clouds.zig");
+const day_light = @import("day_light.zig");
 const draw_batches = @import("draw_batches.zig");
 const draw_order = @import("draw_order.zig");
 const exposure = @import("exposure.zig");
@@ -11,10 +12,13 @@ const joint_offsets = @import("joint_offsets.zig");
 pub const jitter = @import("jitter.zig");
 const light = @import("light.zig");
 const local_shadow = @import("local_shadow.zig");
+pub const palette = @import("palette.zig");
+pub const fog_volume = @import("fog_volume.zig");
 const picking = @import("picking.zig");
 pub const probe_grid = @import("probe_grid.zig");
 const sun_cascades = @import("sun_cascades.zig");
 const sun_shadow = @import("sun_shadow.zig");
+const texel_snap = @import("texel_snap.zig");
 const transform = @import("transform.zig");
 
 pub const AmbientOcclusionSettings = ambient_occlusion.AmbientOcclusionSettings;
@@ -44,6 +48,19 @@ pub const Placement = camera.Placement;
 pub const Projection = camera.Projection;
 pub const RayBasis = camera.RayBasis;
 pub const ProjectionError = camera.ProjectionError;
+
+pub const TexelSnapped = texel_snap.Snapped;
+pub const TexelSnapError = texel_snap.Error;
+pub const snapToTexels = texel_snap.snap;
+
+pub const DayLight = day_light.DayLight;
+pub const DayLightError = day_light.DayLightError;
+pub const DayLightKey = day_light.Key;
+pub const DayLightFade = day_light.Fade;
+pub const DayPalette = day_light.Palette;
+pub const DaySky = day_light.Sky;
+pub const DayLightSource = day_light.Source;
+pub const resolveDayLight = day_light.resolve;
 
 pub const DrawBatches = draw_batches.DrawBatches;
 pub const DrawBatchError = draw_batches.BuildError;
@@ -93,7 +110,9 @@ pub const sun_fade_seconds = sun_shadow.fade_seconds;
 pub const SunCascades = sun_cascades.SunCascades;
 pub const SunCascade = sun_cascades.Cascade;
 pub const SunCascadeSettings = sun_cascades.Settings;
+pub const SunCascadeView = sun_cascades.View;
 pub const SunCascadeImage = sun_cascades.Image;
+pub const SunCascadeBakeReason = sun_cascades.BakeReason;
 pub const max_sun_cascades = sun_cascades.max_cascades;
 pub const sun_recentre_share = sun_cascades.recentre_share;
 
@@ -104,3 +123,8 @@ pub const split_sum = @import("split_sum.zig");
 
 pub const stars = @import("stars.zig");
 pub const Star = stars.Star;
+pub const moon_glow = @import("moon_glow.zig");
+pub const star_sky = @import("star_sky.zig");
+
+pub const screen_shadow = @import("screen_shadow.zig");
+pub const ScreenShadowSettings = screen_shadow.Settings;

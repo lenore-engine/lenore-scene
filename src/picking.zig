@@ -86,10 +86,11 @@ pub fn cameraRay(camera: Camera, viewport: Viewport, pointer: [2]f32) Error!Ray 
 
     const projection = try camera.projectionMatrix(viewport.width / viewport.height);
 
-    // The two lanes are the RECIPROCALS of the view-space half extents at unit
-    // distance, not the half extents: zmath's `perspectiveFovRh` writes
-    // cot(fov/2)/aspect and cot(fov/2) there. So the normalized coordinate is
-    // divided by them.
+    // The two lanes are the RECIPROCALS of the view-space half extents, not the
+    // half extents, so the normalized coordinate is divided by them. zmath's
+    // `perspectiveFovRh` writes cot(fov/2)/aspect and cot(fov/2) there, the
+    // extents at unit distance; `orthographicRh` writes 2/w and 2/h, the
+    // extents themselves.
     const half_width_reciprocal = projection[0][0];
     const half_height_reciprocal = projection[1][1];
 
@@ -97,17 +98,31 @@ pub fn cameraRay(camera: Camera, viewport: Viewport, pointer: [2]f32) Error!Ray 
     const ndc_y = 1 - 2 * v;
 
     const placement = camera.placement();
-    const direction = placement.front +
-        placement.right * @as(Vec3, @splat(ndc_x / half_width_reciprocal)) +
+    const offset = placement.right * @as(Vec3, @splat(ndc_x / half_width_reciprocal)) +
         placement.up * @as(Vec3, @splat(ndc_y / half_height_reciprocal));
 
-    // The front component is unit and orthogonal to the other two, so the sum is
-    // never shorter than one and never needs a guard before the division.
-    const length = @sqrt(@reduce(.Add, direction * direction));
-    return .{
-        .origin = placement.position,
-        .direction = direction / @as(Vec3, @splat(length)),
-    };
+    switch (camera.projection) {
+        .perspective => {
+            const direction = placement.front + offset;
+
+            // The front component is unit and orthogonal to the other two, so the
+            // sum is never shorter than one and never needs a guard before the
+            // division.
+            const length = @sqrt(@reduce(.Add, direction * direction));
+            return .{
+                .origin = placement.position,
+                .direction = direction / @as(Vec3, @splat(length)),
+            };
+        },
+        // Every ray is parallel to the view direction and starts on the near
+        // plane rather than at the eye. The near plane may lie behind the eye,
+        // and what stands between the two is still drawn, so a ray from the eye
+        // would miss it.
+        .orthographic => |orthographic| return .{
+            .origin = placement.position + placement.front * @as(Vec3, @splat(orthographic.near)) + offset,
+            .direction = placement.front,
+        },
+    }
 }
 
 // Ray against one placed box. `model` is the row-vector object-to-world

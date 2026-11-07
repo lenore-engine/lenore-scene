@@ -22,7 +22,7 @@ const far = 100.0;
 
 fn testFrustum() Frustum {
     const view = zm.lookAtRh(zm.f32x4(0, 0, eye_z, 1), zm.f32x4(0, 0, 0, 1), zm.f32x4(0, 1, 0, 0));
-    const projection = zm.perspectiveFovRh(0.5 * std.math.pi, 2.0, near, far);
+    const projection = zm.perspectiveFovRh(0.5 * std.math.pi, 2.0, far, near);
     return .fromViewProj(zm.mul(view, projection));
 }
 
@@ -66,9 +66,7 @@ test "all four lateral planes reject" {
 
 test "the near plane sits at the Vulkan depth range, not the OpenGL one" {
     const frustum = testFrustum();
-    // Between the eye and the near plane. Reading the near plane as column 3
-    // plus column 2, which is the form the [-w, w] depth range wants, puts this
-    // box inside instead.
+    // A box between the eye and the near plane is outside.
     try testing.expect(!frustum.intersectsAabb(box(
         .{ -0.001, -0.001, eye_z - 0.061 },
         .{ 0.001, 0.001, eye_z - 0.059 },
@@ -105,4 +103,25 @@ test "a box swallowing the whole frustum is visible" {
     // of it in any useful sense; the plane test still admits it, because no
     // plane has the box entirely behind it.
     try testing.expect(frustum.intersectsAabb(box(.{ -1000, -1000, -1000 }, .{ 1000, 1000, 1000 })));
+}
+
+test "reversing depth preserves culling at near and far boundaries" {
+    const forward = Frustum.fromViewProj(zm.perspectiveFovRh(0.5 * std.math.pi, 2, 1, 128));
+    const reversed = Frustum.fromViewProj(zm.perspectiveFovRh(0.5 * std.math.pi, 2, 128, 1));
+    const cases = [_]struct { bounds: res.Aabb, visible: bool }{
+        .{ .bounds = box(.{ -0.01, -0.01, -0.9 }, .{ 0.01, 0.01, -0.8 }), .visible = false },
+        .{ .bounds = box(.{ -0.01, -0.01, -1.1 }, .{ 0.01, 0.01, -0.9 }), .visible = true },
+        .{ .bounds = box(.{ -0.01, -0.01, -1.2 }, .{ 0.01, 0.01, -1.1 }), .visible = true },
+        .{ .bounds = box(.{ -1, -1, -127.9 }, .{ 1, 1, -127 }), .visible = true },
+        .{ .bounds = box(.{ -1, -1, -129 }, .{ 1, 1, -127 }), .visible = true },
+        .{ .bounds = box(.{ -1, -1, -130 }, .{ 1, 1, -129 }), .visible = false },
+        .{ .bounds = speck(.{ 0, 0, 10 }), .visible = false },
+        .{ .bounds = speck(.{ 100, 0, -10 }), .visible = false },
+    };
+    for (cases) |case| {
+        try testing.expectEqual(case.visible, forward.intersectsAabb(case.bounds));
+        try testing.expectEqual(case.visible, reversed.intersectsAabb(case.bounds));
+    }
+    try testing.expect(reversed.planes[4][2] < 0);
+    try testing.expect(reversed.planes[5][2] > 0);
 }

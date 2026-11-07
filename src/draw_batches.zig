@@ -87,6 +87,10 @@ pub fn DrawBatches(comptime MeshId: type, comptime MaterialId: type) type {
             material: MaterialId,
             face_culling: FaceCulling,
             front_face: FrontFace,
+            // Whether a shadow bake draws it. A draw that casts nothing still
+            // takes the camera's depth and shading; one batched with a caster
+            // would be drawn into the bake with it, so this is part of the key.
+            casts: bool = true,
         };
 
         // One command's scene-owned policy. The backend resolves the resource
@@ -97,6 +101,7 @@ pub fn DrawBatches(comptime MeshId: type, comptime MaterialId: type) type {
             material: MaterialId,
             face_culling: FaceCulling,
             front_face: FrontFace,
+            casts: bool = true,
             first_instance: u32,
             instance_count: u32,
         };
@@ -185,6 +190,7 @@ pub fn DrawBatches(comptime MeshId: type, comptime MaterialId: type) type {
                     .material = representative.material,
                     .face_culling = representative.face_culling,
                     .front_face = representative.front_face,
+                    .casts = representative.casts,
                     .first_instance = @intCast(first),
                     .instance_count = @intCast(end - first),
                 };
@@ -206,7 +212,8 @@ pub fn DrawBatches(comptime MeshId: type, comptime MaterialId: type) type {
             return a.mesh == b.mesh and
                 a.material == b.material and
                 a.face_culling == b.face_culling and
-                a.front_face == b.front_face;
+                a.front_face == b.front_face and
+                a.casts == b.casts;
         }
     };
 }

@@ -40,8 +40,8 @@ pub const Frustum = struct {
                 col3 - col0, // x' <=  w
                 col3 + col1, // y' >= -w
                 col3 - col1, // y' <=  w
-                col2, // z' >= 0, the Vulkan depth range
-                col3 - col2, // z' <=  w
+                col3 - col2, // z' <= w, near
+                col2, // z' >= 0, far
             },
         };
     }

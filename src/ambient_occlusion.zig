@@ -8,8 +8,7 @@
 // was written through.
 //
 // Conventions as in camera.zig: zmath's `perspectiveFovRh`, row vectors, view
-// space looking down -Z, Vulkan depth in [0, 1] from the near plane to the far
-// one. Depth is not reversed.
+// space looking down -Z, with near at depth 1 and far at depth 0.
 
 const std = @import("std");
 const zm = @import("zmath");

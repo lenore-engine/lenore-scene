@@ -14,6 +14,7 @@ const zm = @import("zmath");
 const resources = @import("lenore-resources");
 const vec = @import("vec.zig");
 
+const Aabb = resources.Aabb;
 const Sphere = resources.Sphere;
 const Vec3 = resources.Vec3;
 
@@ -181,8 +182,14 @@ pub const SunShadowFit = struct {
     }
 
     // A cascade: a square `width` wide across the sun's rays around `at`, as
-    // deep as the scene sphere along them, so whatever stands between the
-    // square and the sun anywhere in the scene still casts into it.
+    // deep along them as the part of `box` that the square's column of rays
+    // passes through, so whatever stands in the box between the square and the
+    // sun still casts into it. `box` holds every caster and receiver.
+    //
+    // The depth range is the column's and not the scene's because the map
+    // stores depth as a float over that range: across a 25 km scene a step of
+    // the stored depth is millimetres, as large as the bias a fine cascade's
+    // texel allows, and the surface shadows itself in a moire.
     //
     // The square's centre is snapped to whole texels of its own map in the
     // sun's frame. Two cascades baked for the same sun around nearby points
@@ -191,13 +198,12 @@ pub const SunShadowFit = struct {
     // stabilizes the shadow (renderer_scene_cull.cpp:2313). The basis is
     // written out here rather than taken from `lookAtRh`, so the translation
     // is the snapped value itself and not a product that rounds it again.
-    pub fn computeCascade(bounds: Sphere, sun_dir: Vec3, map_size: u32, width: f32, at: Vec3) FitError!SunShadowFit {
+    pub fn computeCascade(box: Aabb, sun_dir: Vec3, map_size: u32, width: f32, at: Vec3) FitError!SunShadowFit {
         const resolution: f32 = @floatFromInt(map_size);
         std.debug.assert(resolution > 2 * fit_margin_texels);
 
-        if (!(bounds.radius > min_fit_radius and bounds.radius < std.math.inf(f32)))
-            return error.DegenerateBounds;
-        if (!vec.finite(bounds.centre)) return error.DegenerateBounds;
+        if (!vec.finite(box.min) or !vec.finite(box.max)) return error.DegenerateBounds;
+        if (!@reduce(.And, box.min <= box.max)) return error.DegenerateBounds;
         if (!(width > min_fit_radius and width < std.math.inf(f32))) return error.DegenerateBounds;
         if (!vec.finite(at)) return error.DegenerateBounds;
 
@@ -207,7 +213,6 @@ pub const SunShadowFit = struct {
 
         const slack = resolution / (resolution - 2 * fit_margin_texels);
         const half = width * slack / 2;
-        const radius = bounds.radius * slack;
         const texel = 2 * half / resolution;
 
         // The axes `lookToLh` in zmath 0.11.0-dev builds for an eye looking
@@ -223,8 +228,12 @@ pub const SunShadowFit = struct {
         const point = zm.f32x4(at[0], at[1], at[2], 0);
         const x = @round(zm.dot3(ax, point)[0] / texel) * texel;
         const y = @round(zm.dot3(ay, point)[0] / texel) * texel;
-        const centre = zm.f32x4(bounds.centre[0], bounds.centre[1], bounds.centre[2], 0);
-        const eye_depth = zm.dot3(dir, centre)[0] + radius;
+        // The same margin in depth as across, for the normal offset and the
+        // filter footprint.
+        const reach = columnDepth(box, dir, ax, ay, x, y, half);
+        const margin = fit_margin_texels * texel;
+        const eye_depth = reach[1] + margin;
+        const depth_span = reach[1] - reach[0] + 2 * margin;
 
         const view: zm.Mat = .{
             zm.f32x4(ax[0], ay[0], dir[0], 0),
@@ -232,17 +241,52 @@ pub const SunShadowFit = struct {
             zm.f32x4(ax[2], ay[2], dir[2], 0),
             zm.f32x4(-x, -y, -eye_depth, 1),
         };
-        const proj = zm.orthographicRh(2 * half, 2 * half, 0, 2 * radius);
+        const proj = zm.orthographicRh(2 * half, 2 * half, 0, depth_span);
         const chord = 2 * @sin(std.math.degreesToRadians(resample_degrees) / 2);
 
         return .{
             .view_proj = zm.mul(view, proj),
             .texel_world_size = texel,
-            .depth_span = 2 * radius,
+            .depth_span = depth_span,
             .lateral_span = 2 * half,
             .sun_dir = .{ dir[0], dir[1], dir[2] },
             .resample_chord_squared = chord * chord,
         };
+    }
+
+    // The least and greatest depth toward the sun, `dot(dir, p)`, over the
+    // points of `box` whose map coordinates `dot(ax, p)` and `dot(ay, p)` lie
+    // within `half` of `x` and `y`. Each world axis bounds it on its own, as a
+    // linear constraint over the square, and the answer is where those
+    // intervals and the box's own range along `dir` overlap: a superset of the
+    // exact range, which is all a depth range has to be. A box the column
+    // misses gets the box's range, which leaves nothing to cast and nothing
+    // to receive.
+    fn columnDepth(box: Aabb, dir: zm.Vec, ax: zm.Vec, ay: zm.Vec, x: f32, y: f32, half: f32) [2]f32 {
+        const d = zm.vecToArr3(dir);
+        const u = zm.vecToArr3(ax);
+        const v = zm.vecToArr3(ay);
+        const lo: [3]f32 = box.min;
+        const hi: [3]f32 = box.max;
+
+        var whole: [2]f32 = .{ 0, 0 };
+        for (0..3) |k| {
+            whole[0] += d[k] * if (d[k] < 0) hi[k] else lo[k];
+            whole[1] += d[k] * if (d[k] < 0) lo[k] else hi[k];
+        }
+
+        var reach = whole;
+        for (0..3) |k| {
+            // An axis across the rays: the square alone decides it.
+            if (@abs(d[k]) < 1e-6) continue;
+            const across = x * u[k] + y * v[k];
+            const spread = half * (@abs(u[k]) + @abs(v[k]));
+            const a = (lo[k] - across - spread) / d[k];
+            const b = (hi[k] - across + spread) / d[k];
+            reach[0] = @max(reach[0], @min(a, b));
+            reach[1] = @min(reach[1], @max(a, b));
+        }
+        return if (reach[0] <= reach[1]) reach else whole;
     }
 
     // How far `point` stands from the middle of the map across the sun's

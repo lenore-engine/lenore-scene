@@ -130,6 +130,35 @@ test "a viewport with no area is refused" {
         try testing.expectError(error.EmptyViewport, scene.cameraRay(quarter_turn, viewport, .{ 0, 0 }));
 }
 
+test "an orthographic ray runs along the view and starts on the near plane under the pointer" {
+    const top_down: Camera = .{
+        .anchor = .{ .eye = .{ 4, 10, -2 } },
+        .yaw = -1.1,
+        .pitch = -0.52,
+        .projection = .{ .orthographic = .{ .height = 9, .near = -6, .far = 40 } },
+    };
+    const wide: Viewport = .{ .x = 30, .y = 10, .width = 960, .height = 540 };
+    const view_proj = try top_down.viewProjection(wide.width / wide.height);
+    const front = top_down.placement().front;
+
+    for ([_][2]f32{ .{ 510, 280 }, .{ 30, 10 }, .{ 989.5, 549.5 }, .{ 200, 400 } }) |pointer| {
+        const shot = try scene.cameraRay(top_down, wide, pointer);
+        try expectVec(.{ front[0], front[1], front[2] }, shot.direction);
+
+        // Against the matrix the geometry path uses: the origin and a point far
+        // along the ray both land on the pointer, and the origin at near depth.
+        const expected_x = 2 * (pointer[0] - wide.x) / wide.width - 1;
+        const expected_y = 1 - 2 * (pointer[1] - wide.y) / wide.height;
+        for ([_]f32{ 0, 30 }) |t| {
+            const point = shot.at(t);
+            const clip = zm.mul(zm.f32x4(point[0], point[1], point[2], 1), view_proj);
+            try testing.expectApproxEqAbs(expected_x, clip[0] / clip[3], 1e-4);
+            try testing.expectApproxEqAbs(expected_y, clip[1] / clip[3], 1e-4);
+            if (t == 0) try testing.expectApproxEqAbs(1.0, clip[2] / clip[3], 1e-4);
+        }
+    }
+}
+
 test "a camera that describes no volume carries its own error out" {
     const broken: Camera = .{ .projection = .{ .perspective = .{ .near = 10, .far = 1 } } };
     try testing.expectError(error.DegenerateProjection, scene.cameraRay(broken, square, .{ 256, 256 }));

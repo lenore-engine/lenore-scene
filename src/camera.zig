@@ -8,8 +8,9 @@
 //
 // Conventions, shared with frustum.zig: zmath transforms a row vector, so clip
 // space is `mul(position, view_proj)`, and the depth range is Vulkan's, z' in
-// [0, w]. Clip Y points up. A backend whose framebuffer counts Y downward
-// applies that flip on its own side; this module names no graphics API.
+// [0, w], with near at w and far at 0. Clip Y points up. A backend whose
+// framebuffer counts Y downward applies that flip on its own side; this module
+// names no graphics API.
 
 const std = @import("std");
 const zm = @import("zmath");
@@ -20,14 +21,19 @@ const Vec3 = resources.Vec3;
 // zmath 0.11.0-dev `perspectiveFovRh` asserts that near and far are both above
 // zero, that the sine of half the field of view differs from zero by more than
 // 0.001, that far and near differ by more than 0.001, and that the aspect ratio
-// differs from zero by more than 0.01. ReleaseFast removes all four, and the
-// camera is authored data, so the bounds below stand in for them and each one is
-// stricter than the assert it replaces.
+// differs from zero by more than 0.01. `orthographicRh` asserts that the width
+// and the height each differ from zero by more than 0.001 and that far and near
+// differ by more than 0.001. ReleaseFast removes all of them, and the camera is
+// authored data, so the bounds below stand in for them and each one is stricter
+// than the assert it replaces.
 const min_fov: f32 = 0.01;
 const max_fov: f32 = 3.13;
 const min_near: f32 = 1e-4;
 const min_depth_range: f32 = 0.01;
 const min_aspect: f32 = 0.02;
+// The width is the height times an aspect of at least `min_aspect`, so this
+// keeps it at 0.002 or more.
+const min_height: f32 = 0.1;
 
 pub const ProjectionError = error{
     // The field of view, the near plane or the far plane cannot describe a
@@ -40,20 +46,29 @@ pub const ProjectionError = error{
     DegenerateAspect,
 };
 
-// Only the projection that exists. Orthographic is a variant to be added when
-// something needs one, and until then it cannot be selected, so no consumer has
-// to answer for a mode that silently falls back to another.
 pub const Projection = union(enum) {
     perspective: Perspective,
+    orthographic: Orthographic,
 
     pub const Perspective = struct {
         // Vertical, in radians, so the horizontal extent follows the aspect
         // ratio. 45 degrees.
         fov_y: f32 = std.math.pi / 4.0,
 
-        // The near plane dominates depth precision far more than the far plane
-        // does, so raising it is the first thing to try against depth fighting.
         near: f32 = 0.01,
+        far: f32 = 1000,
+    };
+
+    pub const Orthographic = struct {
+        // The whole vertical extent of the view volume in world units, so the
+        // horizontal extent follows the aspect ratio as it does for the field
+        // of view above.
+        height: f32 = 10,
+
+        // Distances along the view direction. The near plane may lie behind the
+        // eye: the rays are parallel, so there is no centre for it to cross, and
+        // a camera following a point can keep its eye on that point.
+        near: f32 = 0,
         far: f32 = 1000,
     };
 };
@@ -105,6 +120,11 @@ pub const Placement = struct {
 //
 // Unnormalized. The length varies across the frame, and a consumer that wants a
 // direction normalizes per pixel, which is where it is free.
+//
+// Under an orthographic projection every ray has the same direction, so `right`
+// and `up` are zero and every device coordinate gives `front`. The rays then
+// start at different points, which this basis does not carry. A consumer that
+// needs the origin builds it from the placement and the projection's extent.
 pub const RayBasis = struct {
     right: Vec3,
     up: Vec3,
@@ -176,7 +196,7 @@ pub const Camera = struct {
     // The projection's parameters, checked against the bounds above. Everything
     // deriving from the projection comes through here, so a camera that yields a
     // matrix and a camera that yields a ray basis are the same set of cameras.
-    fn checkedProjection(self: Camera, aspect: f32) ProjectionError!Projection.Perspective {
+    fn checkedProjection(self: Camera, aspect: f32) ProjectionError!Projection {
         if (!(aspect >= min_aspect and aspect < std.math.inf(f32))) return error.DegenerateAspect;
 
         switch (self.projection) {
@@ -184,17 +204,30 @@ pub const Camera = struct {
                 if (!(perspective.fov_y >= min_fov and perspective.fov_y <= max_fov))
                     return error.DegenerateProjection;
                 if (!(perspective.near >= min_near)) return error.DegenerateProjection;
-                if (!(perspective.far >= perspective.near + min_depth_range))
+                if (!(perspective.far >= perspective.near + min_depth_range and perspective.far < std.math.inf(f32)))
                     return error.DegenerateProjection;
-
-                return perspective;
+            },
+            .orthographic => |orthographic| {
+                if (!(orthographic.height >= min_height and orthographic.height < std.math.inf(f32)))
+                    return error.DegenerateProjection;
+                if (!(orthographic.near > -std.math.inf(f32))) return error.DegenerateProjection;
+                if (!(orthographic.far >= orthographic.near + min_depth_range and orthographic.far < std.math.inf(f32)))
+                    return error.DegenerateProjection;
             },
         }
+        return self.projection;
     }
 
     pub fn projectionMatrix(self: Camera, aspect: f32) ProjectionError!zm.Mat {
-        const perspective = try self.checkedProjection(aspect);
-        return zm.perspectiveFovRh(perspective.fov_y, aspect, perspective.near, perspective.far);
+        return switch (try self.checkedProjection(aspect)) {
+            .perspective => |perspective| zm.perspectiveFovRh(perspective.fov_y, aspect, perspective.far, perspective.near),
+            .orthographic => |orthographic| zm.orthographicRh(
+                orthographic.height * aspect,
+                orthographic.height,
+                orthographic.far,
+                orthographic.near,
+            ),
+        };
     }
 
     // The product the vertex path and the frustum extraction both take.
@@ -212,8 +245,13 @@ pub const Camera = struct {
     // the precision of the result exactly where the camera is far out. Nothing
     // here subtracts.
     pub fn rayBasis(self: Camera, aspect: f32) ProjectionError!RayBasis {
-        const perspective = try self.checkedProjection(aspect);
+        const projection = try self.checkedProjection(aspect);
         const place = self.placement();
+
+        const perspective = switch (projection) {
+            .perspective => |perspective| perspective,
+            .orthographic => return .{ .right = @splat(0), .up = @splat(0), .front = place.front },
+        };
 
         // zmath 0.11.0-dev `perspectiveFovRh` scales clip x by
         // `cot(fov_y / 2) / aspect` and clip y by `cot(fov_y / 2)`, so at unit

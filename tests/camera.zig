@@ -260,20 +260,17 @@ test "taking a pivot the camera already faces leaves the angles untouched" {
     try testing.expectApproxEqAbs(10.0, camera.anchor.orbit.distance, 1e-4);
 }
 
-test "the projection maps the near plane to zero depth and the far plane to one" {
+test "the projection maps the near plane to one depth and the far plane to zero" {
     const camera: Camera = .{ .projection = .{ .perspective = .{ .near = 0.5, .far = 100 } } };
     const projection = try camera.projectionMatrix(aspect);
 
     // In view space, which is where the projection starts: right-handed, so what
     // is in front sits on negative Z.
     const near = zm.mul(zm.f32x4(0, 0, -0.5, 1), projection);
-    try testing.expectApproxEqAbs(0.0, near[2] / near[3], tolerance);
+    try testing.expectApproxEqAbs(1.0, near[2] / near[3], tolerance);
 
     const far = zm.mul(zm.f32x4(0, 0, -100, 1), projection);
-    try testing.expectApproxEqAbs(1.0, far[2] / far[3], tolerance);
-
-    // Vulkan's range, not OpenGL's: the near plane is at 0 and not at -1.
-    try testing.expect(near[2] / near[3] > -0.5);
+    try testing.expectApproxEqAbs(0.0, far[2] / far[3], tolerance);
 }
 
 test "the aspect ratio widens the horizontal extent and leaves the vertical one" {
@@ -341,6 +338,7 @@ test "a projection that describes no volume is refused" {
         .{ .near = 10, .far = 10 },
         .{ .near = 10, .far = 5 },
         .{ .far = std.math.nan(f32) },
+        .{ .far = std.math.inf(f32) },
     };
     for (cases) |perspective| {
         const camera: Camera = .{ .projection = .{ .perspective = perspective } };
@@ -414,4 +412,83 @@ test "a ray basis is refused wherever a projection is" {
         const degenerate: Camera = .{ .projection = .{ .perspective = perspective } };
         try testing.expectError(error.DegenerateProjection, degenerate.rayBasis(aspect));
     }
+}
+
+test "an orthographic projection maps the near plane to one depth and the far plane to zero" {
+    // A near plane behind the eye included: what sits behind it along the view
+    // direction is still inside the volume.
+    for ([_][2]f32{ .{ 0.5, 100 }, .{ -20, 30 } }) |planes| {
+        const camera: Camera = .{ .projection = .{ .orthographic = .{ .near = planes[0], .far = planes[1] } } };
+        const projection = try camera.projectionMatrix(aspect);
+
+        const near = zm.mul(zm.f32x4(0, 0, -planes[0], 1), projection);
+        try testing.expectApproxEqAbs(1.0, near[2] / near[3], tolerance);
+
+        const far = zm.mul(zm.f32x4(0, 0, -planes[1], 1), projection);
+        try testing.expectApproxEqAbs(0.0, far[2] / far[3], tolerance);
+    }
+}
+
+test "an orthographic extent is the height across and the height times the aspect sideways, at any depth" {
+    const camera: Camera = .{ .projection = .{ .orthographic = .{ .height = 8, .near = 0, .far = 100 } } };
+    const projection = try camera.projectionMatrix(2);
+
+    for ([_]f32{ -1, -50, -99 }) |depth| {
+        const top = zm.mul(zm.f32x4(0, 4, depth, 1), projection);
+        try testing.expectApproxEqAbs(1.0, top[1] / top[3], tolerance);
+
+        const side = zm.mul(zm.f32x4(8, 0, depth, 1), projection);
+        try testing.expectApproxEqAbs(1.0, side[0] / side[3], tolerance);
+    }
+}
+
+test "an orthographic ray basis gives the view direction for every device coordinate" {
+    const camera: Camera = .{
+        .anchor = .{ .eye = .{ -2, 1, 6 } },
+        .yaw = -1.4,
+        .pitch = -0.5,
+        .projection = .{ .orthographic = .{ .height = 12, .near = -10, .far = 50 } },
+    };
+    const basis = try camera.rayBasis(aspect);
+    try expectVec(.{ 0, 0, 0 }, basis.right);
+    try expectVec(.{ 0, 0, 0 }, basis.up);
+
+    const front = camera.placement().front;
+    try expectVec(.{ front[0], front[1], front[2] }, basis.front);
+
+    // Against the matrix the geometry path uses: moving along that direction
+    // leaves a point on the device coordinate it started on.
+    const view_proj = try camera.viewProjection(aspect);
+    const start: res.Vec3 = .{ 1, -3, 2 };
+    const moved = start + basis.front * @as(res.Vec3, @splat(17));
+    const a = clipOf(view_proj, .{ start[0], start[1], start[2] });
+    const b = clipOf(view_proj, .{ moved[0], moved[1], moved[2] });
+    try testing.expectApproxEqAbs(a[0] / a[3], b[0] / b[3], tolerance);
+    try testing.expectApproxEqAbs(a[1] / a[3], b[1] / b[3], tolerance);
+}
+
+test "an orthographic projection that describes no volume is refused" {
+    const cases = [_]scene.Projection.Orthographic{
+        .{ .height = 0 },
+        .{ .height = 0.05 },
+        .{ .height = -4 },
+        .{ .height = std.math.nan(f32) },
+        .{ .height = std.math.inf(f32) },
+        .{ .near = 10, .far = 10 },
+        .{ .near = 10, .far = 5 },
+        .{ .near = std.math.nan(f32) },
+        .{ .near = -std.math.inf(f32) },
+        .{ .far = std.math.nan(f32) },
+        .{ .far = std.math.inf(f32) },
+    };
+    for (cases) |orthographic| {
+        const camera: Camera = .{ .projection = .{ .orthographic = orthographic } };
+        try testing.expectError(error.DegenerateProjection, camera.projectionMatrix(aspect));
+        try testing.expectError(error.DegenerateProjection, camera.rayBasis(aspect));
+    }
+
+    // The defaults are not among them, and the narrowest target still clears
+    // zmath's width bound.
+    const camera: Camera = .{ .projection = .{ .orthographic = .{ .height = 0.1 } } };
+    _ = try camera.projectionMatrix(0.02);
 }

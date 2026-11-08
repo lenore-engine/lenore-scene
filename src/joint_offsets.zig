@@ -32,14 +32,14 @@ pub const JointOffsetError = error{
     JointCapacityExceeded,
 };
 
-// Assigns each skinned entity a contiguous run of joint slots, in draw order,
-// within a frame array of `capacity` slots, and returns how many slots the frame
-// uses. Entities with no joints take no capacity and receive `no_joint_base`.
+// Assigns each skinned entity a contiguous run of joint slots, in the order
+// given, within a frame array of `capacity` slots, and returns how many slots
+// the frame uses. Entities with no joints take no capacity and receive
+// `no_joint_base`.
 //
-// Counts rather than poses, because an entity's joint count is not its
-// skeleton's: several skins may share one skeleton, and each reads its own run
-// of it. Taking the pose here would have made every such entity claim the whole
-// skeleton's joints.
+// Counts rather than poses, so the caller decides what an entity is. The engine
+// passes skeletons: the draws of one skin read one run, and a draw's base is its
+// skeleton's plus its skin's offset inside it.
 //
 // The result is a pure function of those counts, so the same draw list assigns
 // the same offsets every time it is planned.

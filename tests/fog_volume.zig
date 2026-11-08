@@ -13,25 +13,18 @@ const fall: fog.Volume = .{
     .flow = .{ 0, -2.5, 0 },
     .noise = 0.7,
     .noise_scale = 0.7,
-    .taper = 0.5,
-    .back = 0.6,
 };
 
-test "a volume packs into six texels in the order the shader reads" {
+test "a volume packs into four texels in the order the shader reads" {
     var texels: fog.Texels = undefined;
-    var pool = fall;
-    pool.source = .{ 16, -5.5 };
-    pool.radius = 2.5;
-    try fog.pack(&.{ fall, pool }, &texels);
-    // Without a source, the box's centre.
-    try testing.expectEqual([4]f32{ 0.5, 0.6, 17, -6.1 }, texels[4]);
-    try testing.expectEqual([4]f32{ 17, 1.85, -6.1, 0.25 }, texels[6]);
-    try testing.expectEqual([4]f32{ 1.5, 1.85, 1, 1.6 }, texels[7]);
-    try testing.expectEqual([4]f32{ 0, -2.5, 0, 0 }, texels[8]);
-    try testing.expectEqual([4]f32{ 0.35, 0, 0.7, 0.7 }, texels[9]);
-    try testing.expectEqual([4]f32{ 0.5, 0.6, 16, -5.5 }, texels[10]);
-    try testing.expectEqual([4]f32{ 2.5, 0, 0, 0 }, texels[11]);
-    for (texels[12..]) |texel| try testing.expectEqual([4]f32{ 0, 0, 0, 0 }, texel);
+    var second = fall;
+    second.falloff = 2;
+    try fog.pack(&.{ fall, second }, &texels);
+    try testing.expectEqual([4]f32{ 17, 1.85, -6.1, 0.25 }, texels[4]);
+    try testing.expectEqual([4]f32{ 1.5, 1.85, 1, 1.6 }, texels[5]);
+    try testing.expectEqual([4]f32{ 0, -2.5, 0, 0 }, texels[6]);
+    try testing.expectEqual([4]f32{ 0.35, 2, 0.7, 0.7 }, texels[7]);
+    for (texels[8..]) |texel| try testing.expectEqual([4]f32{ 0, 0, 0, 0 }, texel);
 }
 
 test "volumes past the capacity or with a bound broken are refused" {
@@ -39,7 +32,7 @@ test "volumes past the capacity or with a bound broken are refused" {
     const many: [fog.capacity + 1]fog.Volume = @splat(fall);
     try testing.expectError(error.TooManyVolumes, fog.pack(&many, &texels));
 
-    var broken: [13]fog.Volume = @splat(fall);
+    var broken: [9]fog.Volume = @splat(fall);
     broken[0].half[1] = 0;
     broken[1].density = -1;
     broken[2].edge = 1.5;
@@ -49,10 +42,6 @@ test "volumes past the capacity or with a bound broken are refused" {
     broken[6].centre[0] = std.math.inf(f32);
     broken[7].flow[2] = std.math.nan(f32);
     broken[8].yaw = std.math.inf(f32);
-    broken[9].taper = 0;
-    broken[10].back = -1;
-    broken[11].radius = -1;
-    broken[12].source = .{ std.math.nan(f32), 0 };
     for (broken) |volume| try testing.expectError(error.InvalidVolume, fog.pack(&.{volume}, &texels));
 
     try fog.pack(&.{}, &texels);

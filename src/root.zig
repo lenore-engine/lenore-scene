@@ -12,7 +12,6 @@ const joint_offsets = @import("joint_offsets.zig");
 pub const jitter = @import("jitter.zig");
 const light = @import("light.zig");
 const local_shadow = @import("local_shadow.zig");
-pub const palette = @import("palette.zig");
 pub const fog_volume = @import("fog_volume.zig");
 const picking = @import("picking.zig");
 pub const probe_grid = @import("probe_grid.zig");

@@ -6,7 +6,7 @@ const resources = @import("lenore-resources");
 //
 // The factors are stored wide because that is the form composeTransform and the
 // animation types consume, so nothing repacks on the way in or out. Measured on
-// 0.16, @sizeOf(@Vector(3, f32)) is 16 with 16-byte alignment: the narrow form
+// 0.17.1, @sizeOf(@Vector(3, f32)) is 16 with 16-byte alignment: the narrow form
 // occupies the same 48 bytes here and only adds the repack. Lanes 0..2 of the
 // translation and the scale carry the value and lane 3 is read by nothing, which
 // is the same shape SkeletonTemplate stores its bind pose in.

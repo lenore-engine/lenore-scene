@@ -62,8 +62,8 @@ pub const Settings = struct {
     // the scene sphere's diameter turns that cascade and every coarser one
     // into the single map around the scene.
     //
-    // Provisional: 24 m gives Reclaim's base the texel its single map had at
-    // 4096 (about 6 mm) wherever the player stands, 128 m keeps a shed's
+    // Provisional: 24 m gives a building-sized scene the texel a single map
+    // had at 4096 (about 6 mm) wherever the player stands, 128 m keeps a shed's
     // shadow at about 6 cm across the yard at 2048, and 1024 m is the same
     // step again, eight times wider.
     widths: [max_cascades - 1]f32 = .{ 24, 128, 1024 },

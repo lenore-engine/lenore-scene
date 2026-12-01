@@ -1,9 +1,8 @@
 // The air's glow round the moon, baked once instead of summed per pixel.
 //
-// The stage-6 background sums two lobes over 17 points spread over the
+// The engine's `sky.slang` sums two lobes over 17 points spread over the
 // visible face, each weighted by its Lommel-Seeliger brightness, so a
-// crescent glows round the crescent only (`sky.slang`, as Reclaim tuned it
-// with Kira). That sum depends on the angle from the moon's centre, the
+// crescent glows round the crescent only. That sum depends on the angle from the moon's centre, the
 // azimuth about it from the sunward side, the phase angle and the drawn
 // radius, and on nothing in the frame. The table holds it over the first
 // three for one radius, per unit of the disc's mean luminance.

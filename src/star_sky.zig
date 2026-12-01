@@ -1,8 +1,9 @@
 // The star field and the diffuse map baked into a cube in the catalogue's
-// frame, so the background reads one texel where the stage-6 one walks a
-// cell's stars per pixel (2.7 ms looking up at 2560 x 1600, Kira 2026-11-02).
+// frame, so the background reads one texel where the engine's `sky.slang`
+// walks a cell's stars per pixel (2.7 ms looking up at 2560 x 1600 on a Radeon
+// 780M).
 //
-// Each star is the stage-6 Gaussian of unit angular integral, now of a fixed
+// Each star is `sky.slang`'s Gaussian of unit angular integral, at a fixed
 // angular width: three quarters of a texel at a face's centre, about one
 // pixel at 1600 rows and 70 degrees. Evaluated at texel centres from the same
 // continuous function on every face, a star on a seam is drawn by both faces
@@ -109,7 +110,7 @@ fn direction(face: u32, x: usize, y: usize, extent: u32) [3]f64 {
     return .{ v[0] / l, v[1] / l, v[2] / l };
 }
 
-// Bilinear, repeating in RA and clamped in Dec, as the stage-6 sampler.
+// Bilinear, repeating in RA and clamped in Dec, as `sky.slang` samples it.
 fn mapSample(map: Map, d: [3]f64) @Vector(3, f32) {
     const u = @mod(std.math.atan2(d[1], d[0]) / (2 * std.math.pi), 1.0);
     const v = 0.5 - std.math.asin(std.math.clamp(d[2], -1, 1)) / std.math.pi;
